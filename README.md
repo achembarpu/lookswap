@@ -2,6 +2,8 @@
 
 Convert photo presets and color LUTs in your browser. Your files stay on your device.
 
+[Open Lookswap](https://achembarpu.github.io/lookswap/)
+
 ## Use Lookswap
 
 1. Drop in your preset files, a folder, or a ZIP.
