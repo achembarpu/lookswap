@@ -1,0 +1,8 @@
+/target/
+/bin/
+.DS_Store
+/node_modules/
+/Preset Library/
+/Validation/
+*.app/
+*.dmg

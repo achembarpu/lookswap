@@ -1,0 +1,98 @@
+name: Build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      publish_pages:
+        description: Publish the verified web build to GitHub Pages
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  RUSTUP_TOOLCHAIN: stable
+  CARGO_TERM_COLOR: always
+
+jobs:
+  native:
+    name: Library and CLI (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component rustfmt
+      - run: cargo fmt --all -- --check
+      - run: cargo test --locked
+      - run: cargo build --locked --release --lib --bin lookswap
+      - name: Smoke-test the CLI
+        shell: bash
+        run: |
+          mkdir -p target/ci-smoke
+          printf 'LUT_1D_SIZE 2\n0 0 0\n1 1 1\n' > target/ci-smoke/input.cube
+          cargo run --locked --release --bin lookswap -- --list target/ci-smoke/input.cube
+          cargo run --locked --release --bin lookswap -- target/ci-smoke/input.cube -o target/ci-smoke/output.xmp
+          test -s target/ci-smoke/output.xmp
+
+  web:
+    name: Web app
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install WASM toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --target wasm32-wasip1
+          release=wasi-sdk-30.0-x86_64-linux
+          curl --fail --show-error --silent --location --retry 3 \
+            "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-30/$release.tar.gz" \
+            -o "$RUNNER_TEMP/$release.tar.gz"
+          tar -xzf "$RUNNER_TEMP/$release.tar.gz" -C "$RUNNER_TEMP"
+          echo "WASI_SDK_PATH=$RUNNER_TEMP/$release" >> "$GITHUB_ENV"
+      - name: Build site
+        run: ./scripts/build-web.sh
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Verify the project subpath and offline conversion
+        env:
+          PRESET_BROWSER_CHANNEL: chromium
+          NODE_PATH: ${{ runner.temp }}/lookswap-playwright/node_modules
+        run: |
+          npm install --prefix "$RUNNER_TEMP/lookswap-playwright" --no-audit --no-fund playwright@1.66.0
+          "$NODE_PATH/.bin/playwright" install --with-deps chromium
+          node scripts/test-web.cjs
+      - name: Upload Pages artifact
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_pages && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: target/pages/lookswap
+
+  pages:
+    name: Publish to GitHub Pages
+    needs: [native, web]
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_pages && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy verified site
+        id: deployment
+        uses: actions/deploy-pages@v4

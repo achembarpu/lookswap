@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Convert photo presets and LUTs on your device, including Photomator collections, Lightroom profiles, and Capture One packs.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Lookswap — Preset Converter</title>
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <div class="shell">
+    <main>
+      <header class="intro">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <h1>Lookswap</h1>
+        <p>Convert presets and LUTs on your device.</p>
+      </header>
+      <div class="workbench">
+        <section class="panel inputs" aria-labelledby="input-heading">
+          <div class="panel-heading"><h2 id="input-heading">Add presets</h2><button class="quiet" id="clear" type="button" hidden>Clear all</button></div>
+          <div id="drop" class="drop">
+            <span class="upload-icon" aria-hidden="true">↑</span>
+            <p class="drop-title">Drop files or folders here</p>
+            <div class="pickers">
+              <button type="button" class="button secondary" id="choose-files">Choose files</button>
+              <button type="button" class="button text" id="choose-folder">Choose folder</button>
+            </div>
+          </div>
+          <input type="file" id="files" multiple hidden>
+          <input type="file" id="folder" webkitdirectory multiple hidden>
+          <ul id="file-list" class="file-list" aria-label="Selected files" hidden></ul>
+          <p id="input-notice" class="notice" role="status" hidden></p>
+          <details class="formats">
+            <summary>Supported inputs</summary>
+            <ul>
+              <li><strong>Photomator / Pixelmator Pro</strong> <code>.adjustments</code> folder or ZIP</li>
+              <li><strong>Lightroom</strong> <code>.xmp</code>, <code>.lrtemplate</code>, <code>.dng</code> with embedded edits</li>
+              <li><strong>Capture One</strong> <code>.costylepack</code>, <code>.costyle</code> with ICC sidecar</li>
+              <li><strong>LUTs</strong> <code>.cube</code>, <code>.spi3d</code>, <code>.3dl</code>, Hald <code>.png</code></li>
+              <li><strong>RGB profiles</strong> <code>.icc</code>, <code>.icm</code></li>
+            </ul>
+          </details>
+        </section>
+        <section class="panel output" aria-labelledby="output-heading">
+          <div class="panel-heading"><h2 id="output-heading">Export</h2></div>
+          <form id="export-form">
+            <label for="format">Output format</label>
+            <div class="select-wrap">
+              <select id="format">
+                <option value="photomator">Photomator collection · ZIP</option>
+                <option value="captureone">Capture One style pack</option>
+                <option value="xmp">Lightroom profile · XMP</option>
+                <option value="cube">3D LUT · CUBE</option>
+                <option value="spi3d">Sony · SPI3D</option>
+                <option value="threedl">Autodesk · 3DL</option>
+                <option value="hald">Hald CLUT · PNG</option>
+                <option value="icc">RGB input profile · ICC</option>
+              </select>
+            </div>
+            <label for="title" id="title-label">Collection name</label>
+            <input id="title" type="text" placeholder="Converted Presets" maxlength="105">
+            <div class="action">
+              <button type="submit" id="convert" class="button primary" disabled>Loading converter…</button>
+              <a id="download" class="button primary download" hidden>Download</a>
+            </div>
+          </form>
+          <div id="result" class="result" hidden>
+            <p id="result-message" role="status"></p>
+            <p id="import-help" hidden>Unzip the download, then import the <code>.adjustments</code> package in Photomator.</p>
+            <details id="report" hidden><summary>Conversion details</summary><ul id="messages"></ul></details>
+          </div>
+          <p id="error" class="error" role="alert" hidden></p>
+        </section>
+      </div>
+    </main>
+    <footer><a href="./third-party-notices.txt">Third-party notices</a><a href="./rust-library-notices.html">Rust notices</a></footer>
+  </div>
+</body>
+</html>
