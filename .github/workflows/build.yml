@@ -19,6 +19,7 @@ env:
 
 jobs:
   native:
+    if: github.event_name != 'workflow_dispatch' || !inputs.publish_pages
     name: Library and CLI (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -80,7 +81,7 @@ jobs:
 
   pages:
     name: Publish to GitHub Pages
-    needs: [native, web]
+    needs: web
     if: github.event_name == 'workflow_dispatch' && inputs.publish_pages && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
