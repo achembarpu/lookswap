@@ -1,28 +1,44 @@
 use anyhow::{Result, ensure};
-use lcms2::{
-    ColorSpaceSignature, GlobalContext, Intent, PixelFormat, Profile, ProfileClassSignature,
-    Transform,
+use moxcms::{
+    ColorProfile, DataColorSpace, InterpolationMethod, Lab, Layout, ProfileClass, RenderingIntent,
+    Rgb, TransformOptions, Xyz,
 };
 
-use crate::lut::Lut;
+use crate::lut::{Lut, srgb_decode};
 
 pub fn decode(bytes: &[u8], size: usize) -> Result<Lut> {
-    let source = Profile::new_icc(bytes)?;
+    let source = ColorProfile::new_from_slice(bytes)?;
     ensure!(
-        source.color_space() == ColorSpaceSignature::RgbData,
+        source.color_space == DataColorSpace::Rgb,
         "expected an RGB ICC profile"
     );
-    let srgb = Profile::new_srgb();
+    let srgb = ColorProfile::new_srgb();
     let mut lut = Lut::unit(size, |rgb| rgb);
     let mut output = vec![[0.0f32; 3]; lut.samples.len()];
-    let transform: Transform<[f32; 3], [f32; 3]> = Transform::new(
-        &source,
-        PixelFormat::RGB_FLT,
-        &srgb,
-        PixelFormat::RGB_FLT,
-        source.header_rendering_intent(),
-    )?;
-    transform.transform_pixels(&lut.samples, &mut output);
+    let build = |rendering_intent| {
+        source.create_transform_f32(
+            Layout::Rgb,
+            &srgb,
+            Layout::Rgb,
+            TransformOptions {
+                rendering_intent,
+                interpolation_method: InterpolationMethod::Tetrahedral,
+                ..Default::default()
+            },
+        )
+    };
+    // ICC LUT profiles may only provide A2B0. In that case use the
+    // perceptual transform when the header asks for an unavailable intent.
+    let transform = match build(source.rendering_intent) {
+        Err(moxcms::CmsError::UnsupportedProfileConnection)
+            if source.rendering_intent != RenderingIntent::Perceptual
+                && source.lut_a_to_b_perceptual.is_some() =>
+        {
+            build(RenderingIntent::Perceptual)?
+        }
+        result => result?,
+    };
+    transform.transform(lut.samples.as_flattened(), output.as_flattened_mut())?;
     ensure!(
         output.iter().flatten().all(|v| v.is_finite()),
         "ICC transform produced non-finite colors"
@@ -35,7 +51,7 @@ pub fn decode(bytes: &[u8], size: usize) -> Result<Lut> {
 }
 
 pub fn is_camera_profile(bytes: &[u8]) -> bool {
-    Profile::new_icc(bytes).is_ok_and(|p| p.device_class() == ProfileClassSignature::InputClass)
+    ColorProfile::new_from_slice(bytes).is_ok_and(|p| p.profile_class == ProfileClass::InputDevice)
         && !bytes.get(128..).is_some_and(|tags| {
             let Some((count, tags)) = tags.split_first_chunk::<4>() else {
                 return false;
@@ -52,21 +68,18 @@ pub fn is_camera_profile(bytes: &[u8]) -> bool {
 pub fn encode(lut: &Lut, size: usize, name: &str) -> Result<Vec<u8>> {
     let lut = lut.normalized(size.clamp(2, 65));
     let n = lut.size;
-    let srgb = Profile::new_srgb();
-    let lab = Profile::new_lab2_context(GlobalContext::new(), lcms2::CIExyY::d50())?;
-    let t: Transform<[f32; 3], [u16; 3]> = Transform::new(
-        &srgb,
-        PixelFormat::RGB_FLT,
-        &lab,
-        PixelFormat::LabV2_16,
-        Intent::RelativeColorimetric,
-    )?;
-    let input: Vec<_> = (0..n)
+    let srgb = ColorProfile::new_srgb();
+    let matrix = srgb.rgb_to_xyz_matrix().to_f32();
+    let output = (0..n)
         .flat_map(|r| (0..n).flat_map(move |g| (0..n).map(move |b| (b * n + g) * n + r)))
-        .map(|i| lut.samples[i].map(|v| v.clamp(0., 1.)))
-        .collect();
-    let mut output = vec![[0u16; 3]; input.len()];
-    t.transform_pixels(&input, &mut output);
+        .map(|i| {
+            let [r, g, b] = lut.samples[i].map(|v| srgb_decode(v.clamp(0.0, 1.0)));
+            let xyz = Xyz::from_linear_rgb(Rgb::new(r, g, b), matrix);
+            // Normalize D50 XYZ to the 1.15 fixed-point PCS range.
+            let scale = 32768.0 / 65535.0;
+            let lab = Lab::from_pcs_xyz(Xyz::new(xyz.x * scale, xyz.y * scale, xyz.z * scale));
+            [lab.l, lab.a, lab.b]
+        });
 
     // ICC v2 lut16Type: identity matrix and shapers around the RGB → Lab CLUT.
     let mut table = b"mft2\0\0\0\0".to_vec();
@@ -79,7 +92,9 @@ pub fn encode(lut: &Lut, size: usize, name: &str) -> Result<Vec<u8>> {
         table.extend([0, 0, 255, 255]);
     }
     for value in output.into_iter().flatten() {
-        table.extend(value.to_be_bytes());
+        // ICC v2 reserves the top 255 codes for Lab CLUT output.
+        let encoded = (value.clamp(0.0, 1.0) * 65280.0).round() as u16;
+        table.extend(encoded.to_be_bytes());
     }
     for _ in 0..3 {
         table.extend([0, 0, 255, 255]);
@@ -112,7 +127,7 @@ pub fn encode(lut: &Lut, size: usize, name: &str) -> Result<Vec<u8>> {
         (b"wtpt", white),
         (b"A2B0", table),
     ];
-    let mut result = srgb.icc()?[..128].to_vec();
+    let mut result = srgb.encode()?[..128].to_vec();
     result[8..12].copy_from_slice(&[2, 0x10, 0, 0]);
     result[12..24].copy_from_slice(b"scnrRGB Lab ");
     result[64..68].copy_from_slice(&1u32.to_be_bytes());
@@ -130,6 +145,6 @@ pub fn encode(lut: &Lut, size: usize, name: &str) -> Result<Vec<u8>> {
     }
     let length = result.len() as u32;
     result[..4].copy_from_slice(&length.to_be_bytes());
-    Profile::new_icc(&result)?;
+    ColorProfile::new_from_slice(&result)?;
     Ok(result)
 }

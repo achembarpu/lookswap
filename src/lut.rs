@@ -200,7 +200,7 @@ fn mix(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
-fn srgb_decode(x: f32) -> f32 {
+pub(crate) fn srgb_decode(x: f32) -> f32 {
     if x <= 0.04045 {
         x / 12.92
     } else {

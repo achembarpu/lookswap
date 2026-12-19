@@ -1,10 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-: "${WASI_SDK_PATH:?Set WASI_SDK_PATH to an extracted WASI SDK 30.0 directory}"
-export CC_wasm32_wasip1="$WASI_SDK_PATH/bin/clang"
-export AR_wasm32_wasip1="$WASI_SDK_PATH/bin/llvm-ar"
-export CFLAGS_wasm32_wasip1="-DCMS_NO_PTHREADS"
 export CARGO_TARGET_DIR="$PWD/target"
 # Use the rustup compiler associated with the installed WASI target.
 RUSTC="$(rustup which rustc)"

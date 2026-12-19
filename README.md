@@ -26,13 +26,22 @@ lookswap 'Look A.cube' 'Look B.xmp' -o 'My Looks.adjustments'
 
 Run `lookswap --help` for the available options.
 
+## Embed native preset intake
+
+Use `lookswap::import::ImportSources` to open a mixed selection of folders,
+files and ZIP packs. Pass the file extensions your application handles
+directly. The library keeps those files available for your native importer
+and provides other convertible looks as batches of temporary CUBE files.
+Consume the files in the conversion callback, which also receives any
+conversion notes or errors.
+
 ## Run the site locally
 
-You’ll need Rust from rustup, Python 3, and [WASI SDK 30.0](https://github.com/WebAssembly/wasi-sdk/releases/tag/wasi-sdk-30).
+You’ll need Rust from rustup and Python 3.
 
 ```sh
 rustup target add wasm32-wasip1 --toolchain stable
-WASI_SDK_PATH=/path/to/wasi-sdk ./scripts/build-web.sh
+./scripts/build-web.sh
 python3 -m http.server 8000 --bind 127.0.0.1 --directory target/pages
 ```
 

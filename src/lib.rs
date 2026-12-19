@@ -1,3 +1,5 @@
+#[cfg(any(not(target_family = "wasm"), target_os = "wasi"))]
+mod archive;
 #[cfg(target_os = "wasi")]
 mod browser;
 mod capture;
@@ -5,6 +7,8 @@ mod develop;
 mod dng;
 mod formats;
 mod icc;
+#[cfg(not(target_family = "wasm"))]
+pub mod import;
 mod lut;
 mod storage;
 
@@ -644,7 +648,7 @@ fn safe_name(name: &str) -> String {
         .chars()
         .take(105)
         .map(|c| {
-            if c.is_control() || matches!(c, '/' | '\\' | ':') {
+            if c.is_control() || matches!(c, '/' | '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*') {
                 '_'
             } else {
                 c
@@ -654,9 +658,30 @@ fn safe_name(name: &str) -> String {
     let name = name.trim_matches(|c: char| c == '.' || c.is_whitespace());
     if name.is_empty() {
         "Preset".into()
-    } else {
+    } else if portable_component(name) {
         name.into()
+    } else {
+        format!("_{name}")
     }
+}
+
+fn portable_component(part: &str) -> bool {
+    let stem = part.split('.').next().unwrap_or("").trim_end();
+    let stem = stem.to_ascii_uppercase();
+    let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ["COM", "LPT"].iter().any(|prefix| {
+            stem.strip_prefix(prefix).is_some_and(|suffix| {
+                matches!(
+                    suffix,
+                    "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+                )
+            })
+        });
+    !reserved
+        && !part.ends_with([' ', '.'])
+        && !part
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '<' | '>' | '"' | '|' | '?' | '*'))
 }
 
 #[cfg(not(target_family = "wasm"))]

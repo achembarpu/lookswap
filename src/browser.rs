@@ -2,7 +2,7 @@
 //! reactor. There are no host file descriptors or filesystem mounts.
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::io::{Cursor, Read, Write};
+use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
@@ -12,6 +12,7 @@ use serde_json::json;
 use super::{
     BTreeMap, BTreeSet, Catalog, Export, Format, export, extension, list, safe_name, supported,
 };
+use crate::archive;
 use crate::storage::{Input, Output, ReadSeek};
 
 const MAX_BYTES: usize = 128 * 1024 * 1024;
@@ -34,63 +35,26 @@ impl Input for Files {
     }
 }
 
-fn package(path: &Path) -> Option<&Path> {
-    path.ancestors()
-        .skip(1)
-        .find(|parent| extension(parent) == "adjustments")
-}
-
-fn safe_path(path: &str) -> bool {
-    path.len() <= 4096
-        && !path.contains(['\\', ':', '\0'])
-        && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
-}
-
 fn unpack(data: Vec<u8>, limit: usize) -> Result<Files> {
-    let mut zip = zip::ZipArchive::new(Cursor::new(data))?;
-    ensure!(
-        zip.len() <= MAX_ENTRIES,
-        "ZIP contains more than {MAX_ENTRIES} entries"
-    );
     let mut files = Files::default();
-    let mut remaining = limit;
-    for i in 0..zip.len() {
-        let entry = zip.by_index(i)?;
-        let name = entry.name();
-        if entry.is_dir()
-            || entry.is_symlink()
-            || name
-                .split('/')
-                .any(|p| p.starts_with('.') || p == "__MACOSX")
-        {
-            continue;
-        }
-        ensure!(safe_path(name), "ZIP contains an invalid relative path");
-        let path = PathBuf::from(name);
-        let needed = if package(&path).is_some() {
-            extension(&path) == "plist"
-        } else {
-            supported(&path)
-        };
-        if needed {
-            ensure!(
-                entry.size() <= remaining as u64,
-                "expanded inputs exceed 128 MiB"
-            );
+    archive::collect(
+        Cursor::new(data),
+        MAX_ENTRIES,
+        limit as u64,
+        |path| {
+            if archive::collection(path).is_some() {
+                extension(path) == "plist"
+            } else {
+                supported(path)
+            }
+        },
+        |path, input| {
             let mut bytes = Vec::new();
-            entry.take(remaining as u64 + 1).read_to_end(&mut bytes)?;
-            ensure!(bytes.len() <= remaining, "expanded inputs exceed 128 MiB");
-            remaining -= bytes.len();
-            ensure!(
-                files.0.insert(path, bytes).is_none(),
-                "ZIP contains duplicate paths"
-            );
-        }
-    }
-    ensure!(
-        !files.0.is_empty(),
-        "ZIP contains no supported preset files"
-    );
+            let count = input.read_to_end(&mut bytes)?;
+            files.0.insert(path.to_path_buf(), bytes);
+            Ok(count as u64)
+        },
+    )?;
     Ok(files)
 }
 
@@ -131,7 +95,7 @@ fn convert_files(files: Files, settings: Settings) -> Result<Download> {
     let mut catalog = Catalog::default();
     let mut remaining = MAX_BYTES;
     for (path, data) in files.0 {
-        if extension(&path) == "zip" && package(&path).is_none() {
+        if extension(&path) == "zip" && archive::collection(&path).is_none() {
             match unpack(data, remaining) {
                 Ok(files) => {
                     // Each ZIP has its own hierarchy and sidecars.
@@ -151,7 +115,7 @@ fn convert_files(files: Files, settings: Settings) -> Result<Download> {
         }
     }
     for path in inputs.0.keys() {
-        if let Some(parent) = package(path) {
+        if let Some(parent) = archive::collection(path) {
             paths.insert(parent);
         } else if supported(path) {
             paths.insert(path);
@@ -233,7 +197,7 @@ pub unsafe extern "C" fn add_file(
     let Ok(path) = String::from_utf8(path.into_vec()) else {
         return false;
     };
-    if !safe_path(&path) {
+    if !archive::relative_path(&path) {
         return false;
     }
     FILES.with_borrow_mut(|files| {

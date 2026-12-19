@@ -30,8 +30,6 @@ with Path(destination).open("w", encoding="utf-8") as notices:
             files.update(root.glob(pattern))
         if package["license_file"]:
             files.add(root / package["license_file"])
-        if name == "lcms2-sys":
-            files.add(root / "vendor/LICENSE")
         for notice in sorted(files):
             if notice.is_file():
                 print(f"\n{notice.relative_to(root)}\n", file=notices)
