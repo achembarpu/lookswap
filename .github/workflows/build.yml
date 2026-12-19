@@ -51,14 +51,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install WASM toolchain
-        run: |
-          rustup toolchain install stable --profile minimal --target wasm32-wasip1
-          release=wasi-sdk-30.0-x86_64-linux
-          curl --fail --show-error --silent --location --retry 3 \
-            "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-30/$release.tar.gz" \
-            -o "$RUNNER_TEMP/$release.tar.gz"
-          tar -xzf "$RUNNER_TEMP/$release.tar.gz" -C "$RUNNER_TEMP"
-          echo "WASI_SDK_PATH=$RUNNER_TEMP/$release" >> "$GITHUB_ENV"
+        run: rustup toolchain install stable --profile minimal --target wasm32-wasip1
       - name: Build site
         run: ./scripts/build-web.sh
       - uses: actions/setup-node@v6
